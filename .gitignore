@@ -1,0 +1,10 @@
+__pycache__/
+data/
+*.db
+oui_cache.tsv
+nettree_*.html
+nettree_*.json
+nettree_config.json
+dist/
+build/
+*.spec
