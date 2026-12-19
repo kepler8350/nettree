@@ -905,43 +905,197 @@ def count_nodes(n, acc=None):
     return acc
 
 
+# ── 구성도(위→아래) 렌더링 ──
+INFRA_KINDS = {"internet", "isp", "upstream", "gateway", "router", "switch", "group"}
+SLOT_W, LEVEL_H, ROW_H, MAX_COLS = 170, 190, 165, 6
+
+
+def _icon(kind):
+    """장비 모양 SVG (중심 0,0 · 대략 높이 56)"""
+    dk, lt = "#2c3e55", "#e9eef5"
+    if kind in ("internet", "group"):
+        return ('<path class="cloud" d="M-52,18 a18,18 0 0,1 4,-30 a22,22 0 0,1 34,-14 a24,24 0 0,1 42,4 '
+                'a19,19 0 0,1 22,26 a14,14 0 0,1 -8,14 z"/>')
+    if kind == "isp":
+        return (f'<path d="M0,-26 L-18,26 M0,-26 L18,26 M-12,8 L12,8 M-6,-8 L6,-8" stroke="{dk}" stroke-width="3" fill="none"/>'
+                f'<circle cx="0" cy="-26" r="4" fill="#2f6fdb"/>'
+                '<path d="M-14,-34 a18,18 0 0,1 28,0 M-22,-40 a28,28 0 0,1 44,0" stroke="#2f6fdb" stroke-width="2.4" fill="none"/>')
+    if kind in ("gateway", "upstream", "router"):
+        s = f'<rect x="-58" y="-6" width="116" height="24" rx="3" fill="{dk}"/>'
+        s += f'<rect x="-58" y="-6" width="116" height="5" rx="2" fill="#3d5677"/>'
+        s += "".join(f'<rect x="{-30 + i * 8}" y="4" width="4" height="3" fill="#f4c542"/>' for i in range(9))
+        s += f'<rect x="-50" y="5" width="14" height="2" fill="{lt}"/>'
+        if kind == "router":
+            s += f'<path d="M-44,-6 L-50,-30 M44,-6 L50,-30" stroke="{dk}" stroke-width="3.5" stroke-linecap="round"/>'
+        if kind == "upstream":
+            s += '<text x="0" y="-14" font-size="11" text-anchor="middle" class="sub">NAT</text>'
+        return s
+    if kind == "switch":
+        s = f'<rect x="-66" y="-14" width="132" height="32" rx="3" fill="{dk}"/>'
+        s += "".join(f'<circle cx="{-56 + (i % 2) * 5}" cy="{-6 + (i // 2) * 5}" r="1.6" fill="#e8622c"/>' for i in range(6))
+        s += f'<rect x="-42" y="-8" width="100" height="18" rx="2" fill="{lt}"/>'
+        s += "".join(f'<rect x="{-38 + i * 12}" y="-4" width="8" height="8" rx="1" fill="{dk}"/>' for i in range(8))
+        return s
+    if kind in ("pc", "self", "device"):
+        s = (f'<rect x="-34" y="-22" width="46" height="34" rx="2" fill="{lt}" stroke="{dk}" stroke-width="2.5"/>'
+             f'<rect x="-15" y="12" width="8" height="7" fill="{dk}"/><rect x="-24" y="19" width="26" height="3" fill="{dk}"/>'
+             f'<rect x="16" y="-28" width="20" height="50" rx="2" fill="{lt}" stroke="{dk}" stroke-width="2.5"/>'
+             f'<path d="M20,-20 h12 M20,-15 h12" stroke="{dk}" stroke-width="2"/><circle cx="26" cy="2" r="1.8" fill="#2f6fdb"/>')
+        if kind == "self":
+            s += '<path d="M-11,-15 l3.5,7 7.5,1 -5.5,5 1.4,7.5 -6.9,-3.6 -6.9,3.6 1.4,-7.5 -5.5,-5 7.5,-1z" fill="#f4c542" stroke="#b58b00"/>'
+        if kind == "device":
+            s = (f'<rect x="-22" y="-18" width="44" height="36" rx="5" fill="{lt}" stroke="{dk}" stroke-width="2.5"/>'
+                 f'<rect x="-10" y="-6" width="20" height="12" rx="2" fill="{dk}"/>'
+                 + "".join(f'<path d="M{-14 + i * 7},-18 v-6 M{-14 + i * 7},18 v6" stroke="{dk}" stroke-width="2"/>' for i in range(5)))
+        return s
+    if kind == "printer":
+        return (f'<rect x="-22" y="-28" width="44" height="16" fill="{lt}" stroke="{dk}" stroke-width="2"/>'
+                f'<rect x="-40" y="-14" width="80" height="30" rx="4" fill="{dk}"/>'
+                f'<rect x="-22" y="8" width="44" height="18" fill="#fff" stroke="{dk}" stroke-width="2"/>'
+                f'<path d="M-14,14 h28 M-14,19 h20" stroke="#9aa7b6" stroke-width="2"/><circle cx="30" cy="-6" r="2" fill="#5fd38d"/>')
+    if kind == "mobile":
+        return (f'<rect x="-15" y="-28" width="30" height="54" rx="6" fill="{dk}"/>'
+                f'<rect x="-11" y="-21" width="22" height="38" rx="1" fill="{lt}"/><circle cx="0" cy="21.5" r="2" fill="{lt}"/>')
+    if kind == "nas":
+        s = f'<rect x="-26" y="-28" width="52" height="54" rx="4" fill="{dk}"/>'
+        s += "".join(f'<rect x="-19" y="{-21 + i * 12}" width="38" height="8" rx="1.5" fill="{lt}"/>'
+                     f'<circle cx="13" cy="{-17 + i * 12}" r="1.6" fill="#5fd38d"/>' for i in range(4))
+        return s
+    if kind == "camera":
+        return (f'<rect x="-30" y="-14" width="48" height="26" rx="5" fill="{lt}" stroke="{dk}" stroke-width="2.5"/>'
+                f'<circle cx="18" cy="-1" r="9" fill="{dk}"/><circle cx="18" cy="-1" r="4" fill="#2f6fdb"/>'
+                f'<path d="M-12,12 v12 M-24,24 h24" stroke="{dk}" stroke-width="3"/>')
+    if kind == "hidden":
+        return ('<rect x="-40" y="-22" width="80" height="44" rx="8" fill="none" stroke="#d9822b" stroke-width="2" stroke-dasharray="5 4"/>'
+                '<text x="0" y="10" font-size="28" font-weight="700" text-anchor="middle" fill="#d9822b">?</text>')
+    return f'<circle r="20" fill="{dk}"/>'
+
+
+# 아이콘 윗변 위치 (화살표 끝점)
+_TOP = {"internet": 32, "group": 32, "isp": 46, "router": 34, "gateway": 12, "upstream": 26, "switch": 18,
+        "pc": 32, "self": 32, "device": 28, "printer": 32, "mobile": 32, "nas": 32, "camera": 18, "hidden": 26}
+
+
+def _wrap(s, n=14, maxl=2):
+    s = str(s or "")
+    out = [s[i:i + n] for i in range(0, len(s), n)][:maxl]
+    if len(s) > n * maxl:
+        out[-1] = out[-1][:-1] + "…"
+    return out
+
+
+def render_diagram(tree):
+    """트리 → (svg 문자열, 상세정보 목록, 너비, 높이)"""
+    e = html.escape
+    infos, edges, shapes = [], [], []
+    is_infra = lambda n: n["kind"] in INFRA_KINDS or bool(n.get("children"))
+
+    def width(n):
+        ch = n.get("children", [])
+        infra = [c for c in ch if is_infra(c)]
+        leaves = [c for c in ch if not is_infra(c)]
+        w = sum(width(c) for c in infra) + min(len(leaves), MAX_COLS) * SLOT_W
+        n["_w"] = max(w, SLOT_W)
+        return n["_w"]
+
+    def place(n, x0, y):
+        n["_x"], n["_y"] = x0 + n["_w"] / 2, y
+        ch = n.get("children", [])
+        infra = [c for c in ch if is_infra(c)]
+        leaves = [c for c in ch if not is_infra(c)]
+        x = x0 + (n["_w"] - (sum(c["_w"] for c in infra) + min(len(leaves), MAX_COLS) * SLOT_W)) / 2
+        for c in infra:
+            place(c, x, y + LEVEL_H)
+            x += c["_w"]
+        for i, c in enumerate(leaves):
+            c["_w"] = SLOT_W
+            place(c, x + (i % MAX_COLS) * SLOT_W, y + LEVEL_H + (i // MAX_COLS) * ROW_H)
+        n["_leaves"], n["_infra"] = leaves, infra
+
+    width(tree)
+    place(tree, 0, 70)
+    bottom = [0]
+
+    def curve(px, py, cx, cy, cls):
+        m = (py + cy) / 2
+        edges.append(f'<path class="{cls}" d="M{px:.0f},{py:.0f} C{px:.0f},{m:.0f} {cx:.0f},{m:.0f} {cx:.0f},{cy:.0f}" marker-end="url(#ah)"/>')
+
+    def draw(n):
+        x, y = n["_x"], n["_y"]
+        i = len(infos)
+        infos.append({"kind": KIND_LABEL.get(n["kind"], n["kind"]), "icon": KIND_ICON.get(n["kind"], ""),
+                      "title": n.get("title") or "", "ip": str(n.get("ip") or ""), "mac": n.get("mac") or "",
+                      "details": {str(k): str(v) for k, v in n["details"].items()}})
+        lines = [f'<text y="46" class="kd">{e(KIND_LABEL.get(n["kind"], n["kind"]))}</text>']
+        ly = 62
+        for t in _wrap(n.get("title"), 14, 2):
+            lines.append(f'<text y="{ly}" class="tt">{e(t)}</text>')
+            ly += 16
+        for t in [w for part in str(n.get("ip") or "").split(" / ") for w in _wrap(part, 24, 1)][:2]:
+            lines.append(f'<text y="{ly}" class="ip">{e(t)}</text>')
+            ly += 15
+        bottom[0] = max(bottom[0], y + ly)
+        shapes.append(f'<g class="node k-{n["kind"]}" data-i="{i}" transform="translate({x:.0f},{y:.0f})" tabindex="0">'
+                      f'<rect class="hit" x="-{SLOT_W / 2 - 6:.0f}" y="-36" width="{SLOT_W - 12}" height="{ly + 30}" rx="8"/>'
+                      f'{_icon(n["kind"])}{"".join(lines)}</g>')
+        sy = y + ly - 6
+        for c in n["_infra"]:
+            curve(x, sy, c["_x"], c["_y"] - _TOP.get(c["kind"], 34), "ln")
+        lv = n["_leaves"]
+        if len(lv) <= MAX_COLS:
+            for c in lv:
+                curve(x, sy, c["_x"], c["_y"] - _TOP.get(c["kind"], 34), "dot")
+        else:
+            rows = (len(lv) + MAX_COLS - 1) // MAX_COLS
+            spine_x = lv[0]["_x"] - SLOT_W / 2 + 10
+            bus_y = [lv[r * MAX_COLS]["_y"] - 50 for r in range(rows)]
+            edges.append(f'<path class="dot" d="M{x:.0f},{sy:.0f} C{x:.0f},{(sy + bus_y[0]) / 2:.0f} {spine_x:.0f},{(sy + bus_y[0]) / 2:.0f} {spine_x:.0f},{bus_y[0]:.0f} V{bus_y[-1]:.0f}"/>')
+            for r in range(rows):
+                row = lv[r * MAX_COLS:(r + 1) * MAX_COLS]
+                edges.append(f'<path class="dot" d="M{spine_x:.0f},{bus_y[r]:.0f} H{row[-1]["_x"]:.0f}"/>')
+                for c in row:
+                    edges.append(f'<path class="dot" d="M{c["_x"]:.0f},{bus_y[r]:.0f} V{c["_y"] - _TOP.get(c["kind"], 34):.0f}" marker-end="url(#ah)"/>')
+        for c in n["_infra"] + lv:
+            draw(c)
+
+    draw(tree)
+    W, H = tree["_w"] + 40, bottom[0] + 40
+    svg = (f'<svg id="dg" xmlns="http://www.w3.org/2000/svg" viewBox="-20 0 {W:.0f} {H:.0f}" width="{W:.0f}" height="{H:.0f}">'
+           '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
+           '<path d="M0,0 L10,5 L0,10 z" class="ahp"/></marker></defs>'
+           f'<g>{"".join(edges)}</g><g>{"".join(shapes)}</g></svg>')
+    return svg, infos, W, H
+
+
 def render_html(tree, meta):
     e = html.escape
-
-    def rnode(n):
-        d = "".join(f"<tr><th>{e(str(k))}</th><td>{e(str(v))}</td></tr>" for k, v in n["details"].items())
-        head = (f"<span class='ic'>{KIND_ICON.get(n['kind'], '•')}</span>"
-                f"<span class='kind k-{n['kind']}'>{e(KIND_LABEL.get(n['kind'], n['kind']))}</span>"
-                f"<b>{e(n.get('title') or '')}</b>"
-                f"<code>{e(str(n.get('ip') or ''))}</code>"
-                f"<span class='mac'>{e(n.get('mac') or '')}</span>")
-        body = f"<table>{d}</table>" if d else ""
-        ch = n.get("children", [])
-        if ch:
-            kids = "".join(rnode(c) for c in ch)
-            return f"<li><details open><summary>{head}</summary>{body}<ul>{kids}</ul></details></li>"
-        return f"<li><details><summary>{head}</summary>{body}</details></li>" if body else f"<li><div class='leaf'>{head}</div></li>"
-
+    svg, infos, W, H = render_diagram(tree)
     cnt = count_nodes(tree)
     stats = " · ".join(f"{KIND_ICON.get(k, '')} {KIND_LABEL.get(k, k)} {v}" for k, v in cnt.items())
     warns = "".join(f"<li>{e(w)}</li>" for w in meta.get("warnings", []))
+    data = json.dumps(infos, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>NetTree 네트워크 구조</title>
 <style>
-:root{{--bg:#f7f7f5;--fg:#1d1d1b;--mut:#6b6b66;--line:#d6d4cc;--card:#fff;--acc:#2f6fdb}}
-@media(prefers-color-scheme:dark){{:root{{--bg:#1b1b1a;--fg:#ecebe6;--mut:#9a988f;--line:#3a3935;--card:#242422;--acc:#7aa7ff}}}}
+:root{{--bg:#f7f7f5;--fg:#1d1d1b;--mut:#6b6b66;--line:#d6d4cc;--card:#fff;--acc:#2f6fdb;--edge:#333}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#1b1b1a;--fg:#ecebe6;--mut:#9a988f;--line:#3a3935;--card:#242422;--acc:#7aa7ff;--edge:#bdbbb3}}}}
 body{{margin:0;font:14px/1.5 -apple-system,"Segoe UI","Malgun Gothic",sans-serif;background:var(--bg);color:var(--fg)}}
 header{{padding:20px 28px;border-bottom:1px solid var(--line)}} h1{{margin:0 0 4px;font-size:20px}}
 .meta{{color:var(--mut);font-size:13px}} main{{padding:16px 28px 40px}}
-.bar{{display:flex;gap:8px;margin:0 0 12px}} button{{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:6px;padding:5px 10px;cursor:pointer}}
-ul{{list-style:none;margin:0;padding-left:22px;border-left:1px dashed var(--line)}} main>ul{{border:0;padding:0}}
-li{{margin:3px 0}} summary,.leaf{{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 8px;border-radius:6px;background:var(--card);border:1px solid var(--line);width:fit-content}}
-.leaf{{cursor:default}} summary::marker{{color:var(--mut)}}
-.kind{{font-size:12px;padding:1px 7px;border-radius:10px;background:#8881;color:var(--mut)}}
-.k-gateway,.k-router,.k-upstream{{background:#2f6fdb22;color:var(--acc)}} .k-switch{{background:#1a9a6c22;color:#1a9a6c}}
-.k-hidden{{background:#d9822b22;color:#d9822b}} .k-self{{background:#c9a22722;color:#b58b00}} .k-isp,.k-internet{{background:#7a5af822;color:#7a5af8}}
-code{{font-size:13px}} .mac{{color:var(--mut);font-size:12px;font-family:monospace}}
-table{{margin:4px 0 6px 30px;border-collapse:collapse;font-size:12.5px}} th{{text-align:left;color:var(--mut);font-weight:500;padding:1px 12px 1px 0;vertical-align:top;white-space:nowrap}} td{{padding:1px 0}}
+.bar{{display:flex;gap:8px;margin:0 0 12px;align-items:center}} button{{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:6px;padding:5px 10px;cursor:pointer}}
+.hint{{color:var(--mut);font-size:12.5px;margin-left:6px}}
+.canvas{{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);max-height:78vh}}
+#dg{{display:block;margin:0 auto;font-family:-apple-system,"Segoe UI","Malgun Gothic",sans-serif}}
+#dg text{{text-anchor:middle;fill:var(--fg)}} #dg .kd{{font-size:11px;fill:var(--mut)}} #dg .tt{{font-size:13px;font-weight:700}}
+#dg .ip{{font-size:12px;fill:var(--mut);font-family:ui-monospace,Consolas,monospace}} #dg .sub{{fill:#fff;font-size:10px;font-weight:700}}
+#dg .ln{{fill:none;stroke:var(--edge);stroke-width:1.6}} #dg .dot{{fill:none;stroke:var(--edge);stroke-width:1.5;stroke-dasharray:1.5 4;stroke-linecap:round}}
+#dg .ahp{{fill:var(--edge)}} #dg .cloud{{fill:var(--card);stroke:var(--edge);stroke-width:1.8}}
+#dg .hit{{fill:transparent;stroke:transparent}} #dg .node{{cursor:pointer;outline:none}}
+#dg .node:hover .hit,#dg .node:focus .hit{{fill:#2f6fdb12;stroke:#2f6fdb55}} #dg .node.sel .hit{{fill:#2f6fdb1e;stroke:var(--acc);stroke-width:1.5}}
+#dg .k-self .tt{{fill:#b58b00}} #dg .k-hidden .kd,#dg .k-hidden .tt{{fill:#d9822b}}
+#panel{{position:fixed;right:18px;bottom:18px;width:min(380px,calc(100vw - 36px));max-height:60vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px #0003;padding:12px 16px;display:none;font-size:13px}}
+#panel h3{{margin:0 0 2px;font-size:15px}} #panel .x{{float:right;border:0;background:none;font-size:18px;padding:0 4px}}
+#panel table{{border-collapse:collapse;margin-top:6px}} #panel th{{text-align:left;color:var(--mut);font-weight:500;padding:2px 12px 2px 0;vertical-align:top;white-space:nowrap}} #panel td{{padding:2px 0;word-break:break-all}}
 .notes{{margin-top:28px;padding:14px 18px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13px}}
 .notes h3{{margin:0 0 6px;font-size:14px}} .warn{{color:#d9822b}}
 </style></head><body>
@@ -949,18 +1103,40 @@ table{{margin:4px 0 6px 30px;border-collapse:collapse;font-size:12.5px}} th{{tex
 <div class="meta">{e(meta.get('title', ''))} · 생성 {e(meta.get('time', ''))}</div>
 <div class="meta">{e(stats)}</div></header>
 <main>
-<div class="bar"><button onclick="document.querySelectorAll('details').forEach(d=>d.open=true)">모두 펼치기</button>
-<button onclick="document.querySelectorAll('main>ul details details').forEach(d=>d.open=false)">접기</button></div>
-<ul>{rnode(tree)}</ul>
+<div class="bar"><button onclick="zoom(1.2)">＋ 확대</button><button onclick="zoom(1/1.2)">－ 축소</button><button onclick="fit()">화면에 맞춤</button>
+<span class="hint">장비를 누르면 상세 정보가 나옵니다 · 실선: 네트워크 장비 연결, 점선: 단말 장비</span></div>
+<div class="canvas" id="cv">{svg}</div>
+<div id="panel"><button class="x" onclick="closeP()">×</button><div id="pbody"></div></div>
 {f"<div class='notes warn'><h3>⚠ 주의</h3><ul>{warns}</ul></div>" if warns else ""}
 <div class="notes"><h3>읽는 법 / 한계</h3><ul>
 <li><b>일반(비관리형) 스위칭 허브</b>는 IP가 없어 어떤 방법으로도 탐지되지 않습니다. 허브 뒤 장비는 그 위 공유기 바로 아래에 나란히 표시됩니다.</li>
-<li><b>공유기(NAT)</b> 아래 장비는 위쪽에서 보이지 않습니다(❔ 표시). 해당 공유기 LAN 포트에서 다시 실행한 뒤 <code>python nettree.py merge *.json</code>으로 합치면 전체 트리가 완성됩니다.</li>
+<li><b>공유기(NAT)</b> 아래 장비는 위쪽에서 보이지 않습니다(? 표시). 해당 공유기 LAN 포트에서 다시 실행한 뒤 <code>python nettree.py merge *.json</code>으로 합치면 전체 트리가 완성됩니다.</li>
 <li><b>AP 모드(브리지)</b>로 설정된 공유기 아래 장비는 같은 대역에 나란히 나타나며, 어느 AP에 붙어 있는지는 구분되지 않습니다.</li>
 <li>관리형 스위치는 SNMP(community: public)가 켜져 있어야 '관리형 스위치'로 표시됩니다.</li>
-<li>공유기/스위치 판단은 제조사·관리페이지·포트로 한 <b>추정</b>이며, 근거는 각 항목의 '판단 근거'에 적혀 있습니다.</li>
+<li>공유기/스위치 판단은 제조사·관리페이지·포트로 한 <b>추정</b>이며, 근거는 각 장비 상세의 '판단 근거'에 적혀 있습니다.</li>
 </ul></div>
-</main></body></html>"""
+</main>
+<script>
+const INFO={data}, W={W:.0f}, svg=document.getElementById('dg'), cv=document.getElementById('cv');
+let sc=1;
+function setS(s){{sc=Math.max(.15,Math.min(3,s));svg.setAttribute('width',W*sc);svg.setAttribute('height',{H:.0f}*sc);}}
+function zoom(f){{setS(sc*f);}}
+function fit(){{setS(Math.min(1,(cv.clientWidth-4)/W));}}
+fit();
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c]));
+function show(g){{
+  document.querySelectorAll('#dg .sel').forEach(n=>n.classList.remove('sel'));g.classList.add('sel');
+  const d=INFO[+g.dataset.i];
+  let rows=[['IP',d.ip],['MAC',d.mac]].concat(Object.entries(d.details)).filter(r=>r[1]);
+  document.getElementById('pbody').innerHTML=`<div class="meta">${{esc(d.icon)}} ${{esc(d.kind)}}</div><h3>${{esc(d.title||d.kind)}}</h3><table>${{rows.map(r=>`<tr><th>${{esc(r[0])}}</th><td>${{esc(r[1])}}</td></tr>`).join('')}}</table>`;
+  document.getElementById('panel').style.display='block';
+}}
+function closeP(){{document.getElementById('panel').style.display='none';document.querySelectorAll('#dg .sel').forEach(n=>n.classList.remove('sel'));}}
+svg.addEventListener('click',ev=>{{const g=ev.target.closest('.node');if(g)show(g);}});
+svg.addEventListener('keydown',ev=>{{if(ev.key==='Enter'){{const g=ev.target.closest('.node');if(g)show(g);}}}});
+document.addEventListener('keydown',ev=>{{if(ev.key==='Escape')closeP();}});
+</script>
+</body></html>"""
 
 
 def save_outputs(tree, meta, base, open_browser=True, data=None):
